@@ -93,9 +93,8 @@ def _prepare_data(
     ]:
         if name in ("ebitda_growth", "revenue_growth"):
             predictors_treated[name] = _growth_mean(series)
-            predictors_donors[name] = pivot.apply(
-                lambda col: _growth_mean(col)
-            )
+            source = pivot_rev if name == "revenue_growth" else pivot
+            predictors_donors[name] = source.apply(_growth_mean)
         elif name == "margin":
             predictors_treated[name] = _mean_window(series)
             predictors_donors[name] = pivot_margin.apply(lambda col: _mean_window(col))

@@ -1,4 +1,4 @@
-# attribution-engine
+# Attribution Engine
 
 A Python library and CLI for private-equity portfolio value-creation attribution.
 
@@ -15,8 +15,7 @@ tool decomposes post-intervention EBITDA growth into:
 The core methods are **synthetic control** (primary) and **interrupted time
 series** (fallback when the donor pool is thin).
 
-> **Phase 1 scope:** synthetic data generator + estimation core + refutation
-tests. No front end, no real data ingestion, no deployment.
+[Dashboard setup](HOSTING.md) · [Streamlit entry point](dashboard.py) · [Validation tests](tests/test_validation.py)
 
 ## Quickstart
 
@@ -35,7 +34,8 @@ Generate a synthetic panel and run the full pipeline.
 
 ```bash
 attribution generate --seed 42 --out panel.csv
-attribution run panel.csv --treated C000 --treatment-month 61
+treated=$(python -c 'import json; print(json.load(open("panel.truth.json"))["treated_id"])')
+attribution run panel.csv --treated "$treated" --treatment-month 61
 ```
 
 Outputs are written to `./output/`:
@@ -48,20 +48,20 @@ Outputs are written to `./output/`:
 ## Worked example
 
 ```python
-from attribution.generator import GeneratorConfig, generate_panel
+from attribution.generator import EffectShape, GeneratorConfig, generate_panel
 from attribution.estimators.selector import select_method
 from attribution.estimators.synth import fit_synthetic_control
 from attribution.decomposition import decompose
 from attribution.refutation import run_refutation
 
-# Generate a synthetic panel with a known +10% step effect at month 61
+# Generate a synthetic panel with a known +10% step effect at month 49
 panel, truth = generate_panel(
     seed=42,
     config=GeneratorConfig(
         n_companies=30,
         n_months=72,
         treatment_month=49,
-        effect_shape="step",
+        effect_shape=EffectShape.STEP,
         effect_size=0.10,
     ),
 )
@@ -137,5 +137,4 @@ ruff check src tests
 
 ## Project status
 
-Phase 1 is focused on synthetic data and the estimation core. Real market data
-ingestion, a front end, staggered adoption, and deployment are out of scope.
+This is an experimental analysis tool. The synthetic step-effect recovery test currently fails across the five reference seeds. Treat the estimates as exploratory until validation improves.
