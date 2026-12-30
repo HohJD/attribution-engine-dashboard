@@ -53,6 +53,9 @@ class GeneratorConfig:
         AR(1) coefficient for the market factor.
     sector_persistence
         AR(1) coefficient for sector factors.
+    matched_peers
+        Use a single shared sector trend with independent, stationary
+        deviations for the controlled recovery benchmark. Defaults to False.
     """
 
     n_companies: int = 40
@@ -67,8 +70,10 @@ class GeneratorConfig:
     confounded_donor: bool = False
     market_persistence: float = 0.85
     sector_persistence: float = 0.75
+    matched_peers: bool = False
 
     def __post_init__(self) -> None:
+        """Validate the intervention timing and ramp length."""
         if self.treatment_month < 12 or self.treatment_month >= self.n_months:
             raise ValueError("treatment_month must be in [12, n_months)")
         if self.effect_shape == EffectShape.RAMP and self.ramp_months <= 0:
@@ -104,7 +109,8 @@ def generate_panel(
         ``revenue_growth``, ``revenue``, ``ebitda``, and ``margin``.
     truth
         Dictionary containing the treated id, treatment month, effect shape,
-        and the true monthly effect on EBITDA.
+        fractional monthly effect (true_effect), and monthly effect in
+        EBITDA units (true_effect_ebitda).
     """
     config = config or GeneratorConfig()
     rng = np.random.default_rng(seed)
@@ -138,7 +144,7 @@ def generate_panel(
     for i, s in enumerate(sector_ids):
         margin_means[i] = 0.6 * margin_means[i] + 0.4 * sector_margin_means[s]
 
-    # Designate portco: highest pre-treatment revenue scale
+    # Designate the portco at random, before simulating outcomes.
     treated_idx = int(rng.integers(0, config.n_companies))
     treated_id = ids[treated_idx]
 
@@ -161,33 +167,46 @@ def generate_panel(
         post_idx = np.arange(n) - (config.treatment_month - 1)
         true_effect[post] = config.effect_size * post_idx[post] / 100.0
 
-    for i in range(config.n_companies):
-        for t in range(n):
-            if t == 0:
-                rev_growth = (
-                    market_betas[i] * market[t]
-                    + sector_loadings[i] * sector_factors[sector_ids[i], t]
-                    + rng.normal(0, idio_vol[i])
-                )
-                revenue[i, t] = 100.0 * np.exp(rev_growth)
-            else:
-                prev_margin = margin[i, t - 1]
-                margin[i, t] = (
-                    margin_means[i] * (1 - margin_persistence)
-                    + margin_persistence * prev_margin
-                    + rng.normal(0, 0.003)
-                )
-                margin[i, t] = max(margin[i, t], 0.02)
-                rev_growth = (
-                    market_betas[i] * market[t]
-                    + sector_loadings[i] * sector_factors[sector_ids[i], t]
-                    + rng.normal(0, idio_vol[i])
-                )
-                revenue[i, t] = revenue[i, t - 1] * np.exp(rev_growth)
+    if config.matched_peers:
+        # Every firm, including the randomly selected portco, has the same
+        # exposure. Firm-specific shocks affect levels without compounding.
+        sectors = ["S0"] * config.n_companies
+        common_revenue = 100.0 * np.exp(np.cumsum(market + sector_factors[0]))
+        shape = (config.n_companies, n)
+        deviations = rng.normal(size=shape) * idio_vol[:, None]
+        revenue = common_revenue * np.exp(deviations)
+        shocks = rng.normal(0, 0.003 * config.noise_scale, shape)
+        margin = np.maximum(0.02, sector_margin_means[0] + shocks)
+        ebitda = revenue * margin
+    else:
+        for i in range(config.n_companies):
+            for t in range(n):
+                if t == 0:
+                    rev_growth = (
+                        market_betas[i] * market[t]
+                        + sector_loadings[i] * sector_factors[sector_ids[i], t]
+                        + rng.normal(0, idio_vol[i])
+                    )
+                    revenue[i, t] = 100.0 * np.exp(rev_growth)
+                else:
+                    prev_margin = margin[i, t - 1]
+                    margin[i, t] = (
+                        margin_means[i] * (1 - margin_persistence)
+                        + margin_persistence * prev_margin
+                        + rng.normal(0, 0.003)
+                    )
+                    margin[i, t] = max(margin[i, t], 0.02)
+                    rev_growth = (
+                        market_betas[i] * market[t]
+                        + sector_loadings[i] * sector_factors[sector_ids[i], t]
+                        + rng.normal(0, idio_vol[i])
+                    )
+                    revenue[i, t] = revenue[i, t - 1] * np.exp(rev_growth)
 
-            ebitda[i, t] = revenue[i, t] * margin[i, t]
+                ebitda[i, t] = revenue[i, t] * margin[i, t]
 
-    # Apply treatment to portco
+    # Capture ground truth before applying the effect, outside the observed panel.
+    untreated = ebitda[treated_idx].copy()
     for t in range(n):
         if t >= config.treatment_month - 1:
             ebitda[treated_idx, t] = ebitda[treated_idx, t] * (1 + true_effect[t])
@@ -247,6 +266,7 @@ def generate_panel(
         "effect_size": config.effect_size,
         "ramp_months": config.ramp_months,
         "true_effect": true_effect.tolist(),
+        "true_effect_ebitda": (ebitda[treated_idx] - untreated).tolist(),
         "confounded_id": confounded_id,
     }
 

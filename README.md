@@ -137,4 +137,19 @@ ruff check src tests
 
 ## Project status
 
-This is an experimental analysis tool. The synthetic step-effect recovery test currently fails across the five reference seeds. Treat the estimates as exploratory until validation improves.
+This dashboard is experimental. The choice of comparable companies matters.
+Run `pytest -s tests/test_validation.py` to see the error and placebo p-value
+for each reference seed. Both scenarios use 25 companies, 72 months and a
+10% increase in EBITDA from month 49. The benchmark is the sum of the actual
+monthly increases, measured against the simulated untreated path.
+
+| Scenario | Result on seeds 0–4 | Interpretation |
+| --- | --- | --- |
+| Comparable companies (`matched_peers=True`) | 5/5 within 30% of the injected amount with placebo p ≤ 0.10 | Companies share a trend and have independent temporary shocks. At least four seeds must meet both thresholds. |
+| Independent drift (default) | 0/5 meet both thresholds | Different growth paths can swamp the intervention. The stress check reports recovery and verifies that injecting an effect leaves pre-treatment weights and the estimated baseline unchanged. |
+
+The second check can pass even when absolute recovery is poor. The controlled
+result does not establish accuracy on a real company. Inspect the fit and
+placebo results before interpreting an estimate. The simulator keeps the
+fractional effects in `true_effect` and the amounts in `true_effect_ebitda`.
+Neither series is provided to the estimator.
